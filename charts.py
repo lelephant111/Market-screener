@@ -435,3 +435,50 @@ def relative_performance_chart(df_a: pd.DataFrame, df_b: pd.DataFrame, ticker_a:
     fig.update_xaxes(showgrid=False, row=1, col=1)
     fig.update_xaxes(showgrid=False, row=2, col=1)
     return fig
+
+
+def pe_history_chart(pe: pd.Series, stats: dict) -> go.Figure:
+    """
+    P/E dans le temps avec sa médiane, une bande de ±1 écart-type, et les points
+    actuel / plus haut / plus bas de la période : on voit d'un coup d'œil si le titre
+    se traite près de ses extrêmes historiques.
+    """
+    fig = go.Figure()
+    med, std = stats["median"], stats["std"]
+    x0, x1 = pe.index.min(), pe.index.max()
+
+    # Bande ±1 écart-type autour de la médiane
+    fig.add_trace(go.Scatter(
+        x=[x0, x1, x1, x0], y=[med + std, med + std, max(med - std, 0), max(med - std, 0)],
+        fill="toself", fillcolor="rgba(125, 211, 252, 0.07)", line=dict(width=0),
+        hoverinfo="skip", name="±1 écart-type",
+    ))
+    fig.add_trace(go.Scatter(
+        x=pe.index, y=pe.values, mode="lines", name="P/E",
+        line=dict(color=COLORS["blue"], width=1.8),
+        hovertemplate="%{x|%d/%m/%Y} : %{y:.1f}x<extra></extra>",
+    ))
+    fig.add_hline(y=med, line=dict(color=COLORS["muted"], width=1, dash="dash"),
+                  annotation_text=f"Médiane {med:.1f}x", annotation_position="top left",
+                  annotation_font=dict(color=COLORS["muted"], size=11))
+
+    points = [
+        (stats["max_date"], stats["max"], f"Plus haut {stats['max']:.1f}x", COLORS["red"]),
+        (stats["min_date"], stats["min"], f"Plus bas {stats['min']:.1f}x", COLORS["green"]),
+        (pe.index[-1], stats["current"], f"Actuel {stats['current']:.1f}x", COLORS["orange"]),
+    ]
+    for x, y, label, color in points:
+        fig.add_trace(go.Scatter(
+            x=[x], y=[y], mode="markers+text", text=[label], textposition="top center",
+            marker=dict(color=color, size=9), textfont=dict(color=color, size=11),
+            hoverinfo="skip", showlegend=False,
+        ))
+
+    fig.update_layout(
+        **BASE_LAYOUT,
+        height=380,
+        showlegend=False,
+        xaxis=dict(showgrid=False),
+        yaxis=dict(showgrid=True, gridcolor=COLORS["grid"], title="P/E", ticksuffix="x"),
+    )
+    return fig

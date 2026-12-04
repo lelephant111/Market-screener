@@ -148,3 +148,65 @@ def test_suggestion_de_pairs_filtre_et_classe(monkeypatch):
     # BAE 65 Md€ et Rheinmetall 36 Md€ sont les plus proches de 48 Md€, puis Saab (30 Md€)
     assert peers == ["RHM.DE", "BA.L", "SAAB-B.ST"]
     assert not {"BAL.XC", "GCP.F", "RHM.WA", "SPX.DE", "HO.PA", "HRS.DE"} & set(data.suggest_peers("HO.PA", info, n=10))
+
+
+# ── P/E historique ──────────────────────────────────────────────────────
+
+def _flat_prices(value, start="2023-01-02", end="2026-11-25"):
+    idx = pd.bdate_range(start, end)
+    df = pd.DataFrame({"Open": value, "High": value, "Low": value, "Close": value, "Volume": 1}, index=idx)
+    return pd.concat({"X": df}, axis=1).swaplevel(0, 1, axis=1)  # format yf.download (champ, ticker)
+
+
+def test_pe_historique_bpa_trimestriels(monkeypatch):
+    import streamlit as st
+    import yfinance
+    import data
+
+    class T:
+        def __init__(self, s): pass
+        def get_earnings_dates(self, limit=60):
+            idx = pd.date_range("2023-02-01", periods=16, freq="91D", tz="America/New_York")
+            return pd.DataFrame({"Reported EPS": 1.0}, index=idx)  # BPA 12 mois = 4 x 1.0
+
+    st.cache_data.clear()
+    monkeypatch.setattr(yfinance, "Ticker", T)
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: _flat_prices(100.0))
+    res = data.get_pe_history("X", {"currency": "USD"})
+    pe = res["pe"]
+    assert abs(pe.iloc[-1] - 25.0) < 1e-9            # 100 / 4
+    assert pe.index.min() >= pd.Timestamp("2023-10-30")  # pas de P/E avant d'avoir 4 trimestres publiés
+    assert "trimestriels" in res["method"]
+
+
+def test_pe_historique_resultat_annuel_et_pence(monkeypatch):
+    import streamlit as st
+    import yfinance
+    import data
+
+    class T:
+        def __init__(self, s): pass
+        def get_earnings_dates(self, limit=60):
+            return None
+        @property
+        def income_stmt(self):
+            cols = pd.to_datetime(["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"])
+            return pd.DataFrame([[1e9, 2e9, 2e9, 2e9]], index=["Net Income Common Stockholders"], columns=cols)
+        def get_shares_full(self, start=None, end=None):
+            return pd.Series(1e9, index=pd.date_range("2021-01-01", "2026-11-25", freq="30D"))
+
+    st.cache_data.clear()
+    monkeypatch.setattr(yfinance, "Ticker", T)
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: _flat_prices(5000.0))  # 5 000 pence = 50 £
+    pe = data.get_pe_history("X.L", {"currency": "GBp", "financialCurrency": "GBP"})["pe"]
+    assert abs(pe.iloc[-1] - 25.0) < 1e-9            # 50 £ x 1 Md actions / 2 Md£
+    # Le résultat 2023 (2 Md) ne sert qu'à partir de sa publication (~mi-mars 2024) : avant, P/E = 50
+    assert abs(pe.loc["2024-01-15"] - 50.0) < 1e-9
+
+
+def test_statistiques_pe():
+    from data import pe_stats
+    pe = pd.Series([10.0, 20.0, 30.0, 15.0], index=pd.date_range("2024-01-01", periods=4))
+    s = pe_stats(pe)
+    assert s["current"] == 15 and s["min"] == 10 and s["max"] == 30 and s["median"] == 17.5
+    assert s["percentile"] == 25  # le P/E a été plus bas qu'aujourd'hui 1 jour sur 4
