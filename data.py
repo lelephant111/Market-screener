@@ -1360,9 +1360,12 @@ def _fetch_pe_history(ticker: str, currency: str, fin_currency: str, ttm_net_inc
         shares = shares[~shares.index.duplicated(keep="last")].sort_index()
         if getattr(shares.index, "tz", None) is not None:
             shares.index = shares.index.tz_localize(None)
+        # Yahoo contient des points aberrants (ex : 227 M d'actions Thales un jour, 205 M sinon) :
+        # une médiane glissante les efface sans décaler les vrais changements (rachats, augmentations)
+        shares = shares.astype(float).rolling(5, center=True, min_periods=1).median()
 
         frame = pd.merge_asof(close.to_frame("price"), ni.to_frame("ni"), left_index=True, right_index=True)
-        frame = pd.merge_asof(frame, shares.astype(float).to_frame("shares"), left_index=True, right_index=True)
+        frame = pd.merge_asof(frame, shares.to_frame("shares"), left_index=True, right_index=True)
         price = frame["price"] / (100 if pence else 1)
 
         # Comptes publiés dans une autre devise que la cotation (ex : Shell coté en £, comptes en $)
