@@ -264,7 +264,16 @@ Fonctionnalités actuelles :
 
 ---
 
-## Ce Qui A Été Fait Récemment (2026-11-26)
+## Ce Qui A Été Fait Récemment
+
+### P/E historique (2026-12-04)
+- Stock Analysis : section "P/E historique" (périodes 1A / 3A / 5A / 10A / Max selon l'historique dispo), médiane, bande ±1 écart-type, plus haut / plus bas, percentile du P/E actuel
+- méthode 1 (sociétés qui publient un BPA trimestriel ou semestriel chez Yahoo, ex : US, Allemagne) : cours / BPA 12 mois glissants, ~10 ans
+- méthode 2 (sinon, ex : France, UK) : capitalisation / résultat net annuel publié (+ dernier résultat 12 mois glissants), ~4 ans ; publication supposée 75 j après la clôture
+- cours ajustés des splits mais pas des dividendes ; pence convertis en £ ; comptes en autre devise convertis au change historique ; nombre d'actions lissé (points aberrants Yahoo)
+- P/E négatifs (pertes) et > 150x retirés
+
+### 2026-11-26
 
 ### Lot 4 : marchés par zone, pairs, ratings relatifs
 - Market Overview : menu "Marché" États-Unis / Europe / Asie (`MARKET_REGIONS` dans `data.py`), vrais indices (plus d'ETF), un téléchargement groupé par zone

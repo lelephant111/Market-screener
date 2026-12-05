@@ -4,6 +4,7 @@ import streamlit as st
 from charts import (
     analyst_bar_chart,
     earnings_chart,
+    pe_history_chart,
     profitability_chart,
     scorecard_chart,
     technical_chart,
@@ -15,8 +16,10 @@ from data import (
     get_earnings_history,
     get_insider_transactions,
     get_stock_history,
+    get_pe_history,
     get_peer_table,
     get_stock_info,
+    pe_stats,
     peer_medians,
     search_tickers,
     suggest_peers,
@@ -380,6 +383,46 @@ else:
     st.caption(
         f"Pairs suggérés automatiquement : même industrie Yahoo ({info.get('industry', 'N/A')}), même zone, "
         "capitalisation la plus proche. Modifie la liste si besoin."
+    )
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# ── P/E historique ─────────────────────────────────────────────────────
+st.subheader("P/E historique")
+
+with st.spinner("Calcul du P/E historique..."):
+    pe_data = get_pe_history(ticker_input, info)
+
+if not pe_data:
+    st.caption("P/E historique indisponible pour ce titre (pas assez de bénéfices publiés chez Yahoo, ou société en pertes).")
+else:
+    pe_full = pe_data["pe"]
+    span_years = (pe_full.index.max() - pe_full.index.min()).days / 365.25
+    horizons = [(label, years) for label, years in (("1A", 1), ("3A", 3), ("5A", 5), ("10A", 10)) if span_years >= years * 0.9]
+    horizons.append(("Max", None))
+    choice = st.radio(
+        "Période", [h[0] for h in horizons], index=len(horizons) - 1, horizontal=True,
+        key="pe_horizon", label_visibility="collapsed",
+    )
+    years = dict(horizons)[choice]
+    pe = pe_full[pe_full.index >= pe_full.index.max() - pd.DateOffset(years=years)] if years else pe_full
+    stats = pe_stats(pe)
+
+    pct_rank = stats["percentile"]
+    zone = "Haut de fourchette" if pct_rank >= 80 else "Bas de fourchette" if pct_rank <= 20 else "Milieu de fourchette"
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("P/E actuel", f"{stats['current']:.1f}x")
+    m2.metric("Médiane", f"{stats['median']:.1f}x", delta=f"{stats['current'] / stats['median'] - 1:+.0%} vs médiane",
+              delta_color="inverse")
+    m3.metric("Plus bas", f"{stats['min']:.1f}x", delta=stats["min_date"].strftime("%m/%Y"), delta_color="off")
+    m4.metric("Plus haut", f"{stats['max']:.1f}x", delta=stats["max_date"].strftime("%m/%Y"), delta_color="off")
+    m5.metric("Percentile", f"{pct_rank:.0f}%", delta=zone, delta_color="off")
+
+    st.plotly_chart(pe_history_chart(pe, stats), width="stretch", config={"displayModeBar": False})
+    st.caption(
+        f"Le P/E a été plus bas qu'aujourd'hui {pct_rank:.0f} % du temps sur la période. "
+        f"Méthode : {pe_data['method']}. Historique disponible depuis {pe_full.index.min().strftime('%m/%Y')}. "
+        "Les périodes de pertes (P/E négatif) ne sont pas affichées."
     )
 
 st.markdown("<br>", unsafe_allow_html=True)

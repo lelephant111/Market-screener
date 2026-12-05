@@ -6,6 +6,7 @@ Aucune requête réseau : yfinance et requests sont remplacés par de fausses do
 Lancement : python -m pytest -q
 """
 import sys
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -24,9 +25,11 @@ LEVELS = {"^TNX": 4.4, "^IRX": 4.0, "^FVX": 4.1, "^TYX": 4.7, "^VIX": 18.0, "^VI
 
 
 def fake_ohlcv(symbol: str, days: int = 260) -> pd.DataFrame:
-    rng = np.random.default_rng(abs(hash(symbol)) % 2**32)
+    # Graine fixe par symbole (hash() change à chaque exécution de Python : tests instables)
+    rng = np.random.default_rng(zlib.crc32(symbol.encode()))
     base = LEVELS.get(symbol, 100.0)
-    close = base * np.exp(np.cumsum(rng.normal(0.0004, 0.01, days)))
+    vol = 0.002 if symbol in LEVELS else 0.01  # taux et volatilité : niveaux qui restent réalistes
+    close = base * np.exp(np.cumsum(rng.normal(0.0, vol, days)))
     idx = pd.bdate_range(end="2026-11-25", periods=days)
     return pd.DataFrame(
         {
@@ -157,6 +160,19 @@ def make_ticker_class(mode: str):
         def history(self, period="1y", **kwargs):
             return fake_ohlcv(self.symbol)
 
+        def get_earnings_dates(self, limit=12):
+            if blocked:
+                _blocked()
+            idx = pd.date_range(end="2026-10-30", periods=20, freq="91D", tz="Europe/Paris")
+            return pd.DataFrame({"EPS Estimate": 1.9, "Reported EPS": 2.0, "Surprise(%)": 5.0}, index=idx)
+
+        @property
+        def income_stmt(self):
+            return self.financials
+
+        def get_shares_full(self, start=None, end=None):
+            return pd.Series(205e6, index=pd.date_range("2023-01-01", "2026-11-25", freq="30D"))
+
     return FakeTicker
 
 
@@ -235,6 +251,10 @@ def test_stock_analysis(yahoo):
     # Thales cote en euros : le prix ne doit pas s'afficher en dollars
     assert price.value.startswith("€"), price.value
     text = all_text(at)
+    # P/E historique : BPA trimestriels si Yahoo répond, sinon résultat net annuel
+    assert any(m.label == "P/E actuel" for m in at.metric)
+    method = "Cours / BPA publiés" if yahoo == "ok" else "Capitalisation / résultat net"
+    assert any(method in c.value for c in at.caption), [c.value[:80] for c in at.caption]
     if yahoo == "ok":
         assert "Net Seller" in text  # 10 000 titres vendus contre 2 000 achetés sur 3 mois
         # Pairs trouvés automatiquement, tableau avec médiane, ratings relatifs

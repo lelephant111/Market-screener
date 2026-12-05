@@ -1277,6 +1277,147 @@ def peer_medians(table: pd.DataFrame) -> dict:
 
 
 # -------------------------------------------------------
+# P/E HISTORIQUE
+# -------------------------------------------------------
+# Deux méthodes selon ce que Yahoo publie pour la société :
+#   1. BPA publiés trimestriels ou semestriels (US, Allemagne...) : P/E = cours / BPA des 12 derniers mois,
+#      jusqu'à ~12 ans d'historique.
+#   2. Sinon (France, Royaume-Uni...) : P/E = capitalisation / résultat net annuel publié (~4 ans),
+#      complété par le résultat net 12 mois glissants le plus récent.
+# Le dénominateur change au jour de publication (pas de regard vers le futur).
+
+_PUBLICATION_LAG_DAYS = 75   # délai moyen entre clôture d'exercice et publication des comptes
+_PE_MAX = 150                # au-delà, le P/E n'a plus de sens (bénéfice quasi nul)
+
+
+def _close_history(ticker: str, period: str = "10y") -> pd.Series:
+    """Cours de clôture ajustés des splits seulement (pas des dividendes), index sans fuseau."""
+    df = _flatten_download(yf.download(ticker, period=period, auto_adjust=False, progress=False))
+    if df.empty or "Close" not in df:
+        return pd.Series(dtype=float)
+    close = df["Close"].dropna()
+    if getattr(close.index, "tz", None) is not None:
+        close.index = close.index.tz_localize(None)
+    return close
+
+
+def _ttm_eps_from_earnings_dates(stock) -> tuple:
+    """(BPA 12 mois glissants daté au jour de publication, libellé) ou (None, None)."""
+    try:
+        ed = stock.get_earnings_dates(limit=60)
+    except Exception:
+        return None, None
+    if ed is None or ed.empty or "Reported EPS" not in ed:
+        return None, None
+    ed = ed.dropna(subset=["Reported EPS"]).sort_index()
+    if len(ed) < 8:
+        return None, None
+    idx = ed.index.tz_localize(None) if getattr(ed.index, "tz", None) is not None else ed.index
+    eps = pd.Series(ed["Reported EPS"].astype(float).values, index=pd.DatetimeIndex(idx).normalize())
+    eps = eps[~eps.index.duplicated(keep="last")]
+    median_gap = pd.Series(eps.index).diff().dt.days.median()
+    per_year = 4 if median_gap < 120 else 2
+    ttm = eps.rolling(per_year).sum().dropna()
+    rythme = "trimestriels" if per_year == 4 else "semestriels"
+    return ttm, f"Cours / BPA publiés ({rythme}, cumul 12 mois glissants)"
+
+
+def _fx_history(from_ccy: str, to_ccy: str, period: str = "10y") -> pd.Series:
+    close = _close_history(f"{from_ccy}{to_ccy}=X", period)
+    return close
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def _fetch_pe_history(ticker: str, currency: str, fin_currency: str, ttm_net_income, last_period_ts) -> dict:
+    close = _close_history(ticker)
+    if close.empty:
+        raise RuntimeError(f"Pas d'historique de cours pour {ticker}")
+    stock = yf.Ticker(ticker)
+    pence = currency in ("GBp", "GBX")
+
+    # 1. BPA publiés (évité pour les cotations en pence : unité du BPA ambiguë)
+    ttm_eps, label = (None, None) if pence else _ttm_eps_from_earnings_dates(stock)
+    if ttm_eps is not None:
+        frame = pd.merge_asof(close.to_frame("price"), ttm_eps.to_frame("eps"), left_index=True, right_index=True)
+        pe = frame["price"] / frame["eps"].where(frame["eps"] > 0)
+    else:
+        # 2. Capitalisation / résultat net annuel
+        fin = stock.income_stmt
+        row = next((r for r in ("Net Income Common Stockholders", "Net Income") if r in fin.index), None)
+        if row is None:
+            raise RuntimeError(f"Pas de résultat net publié pour {ticker}")
+        ni = fin.loc[row].dropna().sort_index()
+        ni.index = pd.to_datetime(ni.index) + pd.Timedelta(days=_PUBLICATION_LAG_DAYS)
+        if ttm_net_income and last_period_ts:
+            anchor = pd.Timestamp(int(last_period_ts), unit="s") + pd.Timedelta(days=60)
+            if anchor > ni.index.max():
+                ni.loc[anchor] = float(ttm_net_income)
+        ni = ni.sort_index()
+
+        shares = stock.get_shares_full(start=(close.index.min() - pd.Timedelta(days=400)).strftime("%Y-%m-%d"))
+        if shares is None or shares.empty:
+            raise RuntimeError(f"Pas d'historique du nombre d'actions pour {ticker}")
+        shares = shares[~shares.index.duplicated(keep="last")].sort_index()
+        if getattr(shares.index, "tz", None) is not None:
+            shares.index = shares.index.tz_localize(None)
+        # Yahoo contient des points aberrants (ex : 227 M d'actions Thales un jour, 205 M sinon) :
+        # une médiane glissante les efface sans décaler les vrais changements (rachats, augmentations)
+        shares = shares.astype(float).rolling(5, center=True, min_periods=1).median()
+
+        frame = pd.merge_asof(close.to_frame("price"), ni.to_frame("ni"), left_index=True, right_index=True)
+        frame = pd.merge_asof(frame, shares.to_frame("shares"), left_index=True, right_index=True)
+        price = frame["price"] / (100 if pence else 1)
+
+        # Comptes publiés dans une autre devise que la cotation (ex : Shell coté en £, comptes en $)
+        amount_ccy = "GBP" if pence else currency
+        if fin_currency and amount_ccy and fin_currency != amount_ccy:
+            fx = _fx_history(fin_currency, amount_ccy)
+            frame = pd.merge_asof(frame, fx.to_frame("fx"), left_index=True, right_index=True)
+            frame["ni"] = frame["ni"] * frame["fx"]
+
+        pe = (price * frame["shares"]) / frame["ni"].where(frame["ni"] > 0)
+        label = "Capitalisation / résultat net publié (annuel, + dernier 12 mois glissants)"
+
+    pe = pe[(pe > 0) & (pe < _PE_MAX)].dropna()
+    if len(pe) < 60:
+        raise RuntimeError(f"Historique de P/E trop court pour {ticker}")
+    return {"pe": pe.astype(float), "method": label}
+
+
+def get_pe_history(ticker: str, info: dict) -> dict:
+    """{"pe": Series quotidienne du P/E, "method": libellé}. Dict vide si les données manquent."""
+    try:
+        return _with_retry(
+            _fetch_pe_history,
+            ticker,
+            info.get("currency") or "USD",
+            info.get("financialCurrency") or "",
+            info.get("netIncomeToCommon"),
+            info.get("mostRecentQuarter"),
+        )
+    except Exception:
+        return {}
+
+
+def pe_stats(pe: pd.Series) -> dict:
+    """Actuel, médiane, min, max, écart-type et percentile du P/E actuel sur la période."""
+    if pe is None or pe.empty:
+        return {}
+    current = float(pe.iloc[-1])
+    return {
+        "current": current,
+        "median": float(pe.median()),
+        "mean": float(pe.mean()),
+        "std": float(pe.std()),
+        "min": float(pe.min()),
+        "max": float(pe.max()),
+        "min_date": pe.idxmin(),
+        "max_date": pe.idxmax(),
+        "percentile": float((pe < current).mean() * 100),  # % du temps où le P/E était plus bas
+    }
+
+
+# -------------------------------------------------------
 # PERSISTANCE LOCALE — WATCHLIST
 # -------------------------------------------------------
 
