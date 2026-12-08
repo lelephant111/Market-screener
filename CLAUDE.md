@@ -16,8 +16,8 @@ L'application doit être :
 
 ### Déploiement
 - **Local** (version complète, recommandée) : double-clic sur `launch_meridian.command` dans `~/Documents/Meridian`
-- **En ligne** : https://market-screener-9vxvam2yi8w5dgjbpbplt5.streamlit.app
-- **GitHub** : https://github.com/lelephant111/Market-screener
+- **En ligne** : https://market-screener-9vxvam2yi8w5dgjbpbplt5.streamlit.app (lien à vérifier après le renommage du repo : Streamlit Cloud peut demander de relier l'app au repo `Meridian`)
+- **GitHub** : https://github.com/lelephant111/Meridian
 - Workflow mise à jour : modifier localement → `git add . && git commit -m "..." && git push` → Streamlit Cloud redéploie automatiquement
 
 ### Stack
@@ -330,7 +330,7 @@ Fonctionnalités actuelles :
 - Filtres avancés : P/E max, market cap min, perf 52S min, variation 1J min
 
 ### Infrastructure
-- Projet publié sur GitHub : https://github.com/lelephant111/Market-screener
+- Projet publié sur GitHub : https://github.com/lelephant111/Meridian
 - Déployé sur Streamlit Cloud (gratuit, URL publique)
 
 ---
