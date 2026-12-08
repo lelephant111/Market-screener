@@ -16,12 +16,12 @@ L'application doit être :
 
 ### Déploiement
 - **Local** (version complète, recommandée) : double-clic sur `launch_meridian.command` dans `~/Documents/Meridian`
-- **En ligne** : https://market-screener-9vxvam2yi8w5dgjbpbplt5.streamlit.app (lien à vérifier après le renommage du repo : Streamlit Cloud peut demander de relier l'app au repo `Meridian`)
+- **En ligne** : https://meridian-equity.streamlit.app (Streamlit Cloud, repo `Meridian`, branche `main`, fichier `app.py`, Python 3.14)
 - **GitHub** : https://github.com/lelephant111/Meridian
 - Workflow mise à jour : modifier localement → `git add . && git commit -m "..." && git push` → Streamlit Cloud redéploie automatiquement
 
 ### Stack
-- Python 3.11 (voir `runtime.txt`)
+- Python 3.14 (voir `runtime.txt`), même version en local et sur Streamlit Cloud
 - Streamlit
 - yfinance 1.8.0
 - pandas
