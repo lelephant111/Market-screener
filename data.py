@@ -629,7 +629,7 @@ def _fetch_derived_valuation(ticker: str, price: float, quote_currency: str) -> 
     eps = _row_value(income, "DilutedEPS", "BasicEPS")
     debt = _row_value(balance, "TotalDebt")
     cash = _row_value(balance, "CashCashEquivalentsAndShortTermInvestments", "CashAndCashEquivalents")
-    equity = _row_value(balance, "StockholdersEquity", "CommonStockEquity")
+    equity = _row_value(balance, "CommonStockEquity", "StockholdersEquity")  # hors minoritaires et AT1
 
     if revenue is not None:
         out["totalRevenue"] = revenue
