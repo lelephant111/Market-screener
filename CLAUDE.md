@@ -15,7 +15,7 @@ L'application doit être :
 ## État Actuel Du Projet
 
 ### Déploiement
-- **Local** (version complète, recommandée) : double-clic sur `launch_hedge_fund_tool.command` dans `~/Documents/hedge-fund-tool`
+- **Local** (version complète, recommandée) : double-clic sur `launch_hedge_fund_tool.command` dans `~/Documents/Meridian`
 - **En ligne** : https://market-screener-9vxvam2yi8w5dgjbpbplt5.streamlit.app
 - **GitHub** : https://github.com/lelephant111/Market-screener
 - Workflow mise à jour : modifier localement → `git add . && git commit -m "..." && git push` → Streamlit Cloud redéploie automatiquement
@@ -45,7 +45,8 @@ Pages actuellement disponibles :
 ### Lancement
 Version complète : en local sur le Mac, car Yahoo bloque Streamlit Cloud pour les fondamentaux et le screener.
 
-Double-clic sur `~/Documents/hedge-fund-tool/launch_hedge_fund_tool.command` (fichier local, non versionné, `*.command` est dans `.gitignore`). Le lanceur :
+Double-clic sur `~/Documents/Meridian/launch_hedge_fund_tool.command` (fichier local, non versionné, `*.command` est dans `.gitignore`). Le lanceur :
+- se place dans son propre dossier (`cd "$(dirname "$0")"`) : il marche quel que soit le nom du dossier
 - fait un `git pull --ff-only` pour récupérer la dernière version
 - crée `.venv` avec Python 3.11+ au premier lancement (Streamlit récent exige Python 3.11+)
 - réinstalle `requirements.txt` seulement quand le fichier change
