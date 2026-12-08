@@ -28,7 +28,6 @@ watchlist.json
 
 # Lanceur local macOS
 *.command
-Ouvrir\ Outil\ HF.command
 
 # Claude Code
 .claude/
