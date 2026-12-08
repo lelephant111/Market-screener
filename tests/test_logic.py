@@ -273,3 +273,54 @@ def test_pas_de_multiples_si_change_inconnu(monkeypatch):
     out = data._fetch_derived_valuation("TEST2.DE", 10.0, "EUR")
     assert "trailingPE" not in out  # mieux vaut N/A qu'un P/E faux
     assert out["marketCap"] == 10e9
+
+
+def test_devise_des_comptes_lue_meme_sans_chiffre_d_affaires():
+    """Banque (HSBC) : pas de TotalRevenue, la devise se lit sur une autre ligne."""
+    import data
+
+    payload = {"timeseries": {"result": [
+        {"meta": {"type": ["annualTotalRevenue"]}},
+        {"meta": {"type": ["annualNetIncome"]}, "timestamp": [1],
+         "annualNetIncome": [{"asOfDate": "2025-12-31", "currencyCode": "USD", "reportedValue": {"raw": 1.0}}]},
+    ]}}
+
+    class Resp:
+        def json(self):
+            return payload
+
+    class Data:
+        def cache_get(self, url):
+            assert "annualNetIncome" in url
+            return Resp()
+
+    class Stock:
+        _data = Data()
+
+    assert data._statement_currency(Stock(), "HSBA.L") == "USD"
+
+
+def test_pas_de_valeur_d_entreprise_pour_une_banque(monkeypatch):
+    import data
+    import yfinance
+
+    class T:
+        def __init__(self, symbol):
+            pass
+
+        def get_shares_full(self, start=None, end=None):
+            return pd.Series([1.0e9], index=pd.to_datetime(["2026-11-01"]))
+
+        def get_income_stmt(self, freq="yearly", pretty=False):
+            return pd.DataFrame({pd.Timestamp("2026-09-30"): [20e9]}, index=["NetIncomeCommonStockholders"])
+
+        def get_balance_sheet(self, freq="yearly", pretty=False):
+            return pd.DataFrame({pd.Timestamp("2026-09-30"): [250e9, 180e9]}, index=["TotalDebt", "StockholdersEquity"])
+
+    monkeypatch.setattr(yfinance, "Ticker", T)
+    monkeypatch.setattr(data, "_statement_currency", lambda stock, ticker: "USD")
+    monkeypatch.setattr(data, "_fetch_fx_to", lambda target, currencies: {target: 1.0, "USD": 0.75})
+    out = data._fetch_derived_valuation("BANK.L", 1200.0, "GBp")
+    assert "enterpriseValue" not in out and "enterpriseToEbitda" not in out
+    assert abs(out["trailingPE"] - 12e9 / (20e9 * 0.75)) < 1e-9
+    assert abs(out["priceToBook"] - 12e9 / (180e9 * 0.75)) < 1e-9

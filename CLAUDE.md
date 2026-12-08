@@ -272,6 +272,9 @@ Fonctionnalités actuelles :
 - `_fetch_derived_valuation()` dans `data.py` recalcule, depuis des endpoints qui restent ouverts (cours, nombre d'actions, comptes fundamentals-timeseries, dividendes) : capitalisation, P/E TTM, P/S, P/B, EV, EV/EBITDA, EV/CA, rendement du dividende, devise des comptes
 - comptes 12 mois glissants (sinon dernier exercice), convertis dans la devise de cotation ; cours en pence ramené en livres ; change inconnu = pas de multiple plutôt qu'un multiple faux
 - restent N/A sans profil : Forward P/E, PEG (ils demandent les estimations d'analystes)
+- devise des comptes lue dans `currencyCode` (plusieurs lignes interrogées : une banque n'a pas de TotalRevenue) ; ex : Shell et HSBC cotés en pence, comptes en USD
+- banques (pas d'EBITDA ni de trésorerie publiés) : pas de VE ni de VE/EBITDA
+- écarts connus avec le profil Yahoo, vérifiés sur 7 titres : EBITDA = NormalizedEBITDA (inclut l'effet IFRS 16, Yahoo l'exclut) donc VE/EBITDA plus bas de ~20 % pour LVMH ou Airbus ; rendement = dividendes versés sur 12 mois glissants (Yahoo affiche un taux annualisé), écart possible si un solde ou un dividende spécial tombe dans la fenêtre
 
 ### P/E historique (2026-12-04)
 - Stock Analysis : section "P/E historique" (périodes 1A / 3A / 5A / 10A / Max selon l'historique dispo), médiane, bande ±1 écart-type, plus haut / plus bas, percentile du P/E actuel

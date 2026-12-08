@@ -535,12 +535,21 @@ def _row_value(df, *keys):
     return None
 
 
+# Lignes interrogées pour lire la devise des comptes : une banque n'a pas de "TotalRevenue",
+# d'où plusieurs lignes présentes chez presque toutes les sociétés.
+_CURRENCY_PROBE_TYPES = ",".join(
+    f"{scale}{name}"
+    for scale in ("trailing", "annual")
+    for name in ("NetIncome", "TotalRevenue", "DilutedEPS")
+) + ",annualTotalAssets,annualStockholdersEquity"
+
+
 def _statement_currency(stock, ticker: str):
     """Devise des comptes publiés (champ currencyCode de l'endpoint fundamentals-timeseries)."""
     end = int(time.time())
     url = (
         "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
-        f"{ticker}?symbol={ticker}&type=trailingTotalRevenue,annualTotalRevenue&period1=1483142400&period2={end}"
+        f"{ticker}?symbol={ticker}&type={_CURRENCY_PROBE_TYPES}&period1=1483142400&period2={end}"
     )
     payload = stock._data.cache_get(url=url).json()
     for result in (payload.get("timeseries") or {}).get("result") or []:
@@ -644,8 +653,10 @@ def _fetch_derived_valuation(ticker: str, price: float, quote_currency: str) -> 
             out["priceToSalesTrailing12Months"] = mcap / (revenue * fx)
         if equity and equity > 0:
             out["priceToBook"] = mcap / (equity * fx)
-        if debt is not None or cash is not None:
-            ev = mcap + ((debt or 0.0) - (cash or 0.0)) * fx
+        # VE seulement pour une société industrielle (EBITDA et trésorerie publiés).
+        # Une banque n'a ni l'un ni l'autre : sa "dette" (dépôts, refinancement) rend la VE absurde.
+        if ebitda is not None and cash is not None and debt is not None:
+            ev = mcap + (debt - cash) * fx
             out["enterpriseValue"] = ev
             if ebitda and ebitda > 0:
                 out["enterpriseToEbitda"] = ev / (ebitda * fx)
