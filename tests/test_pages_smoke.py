@@ -173,6 +173,26 @@ def make_ticker_class(mode: str):
         def get_shares_full(self, start=None, end=None):
             return pd.Series(205e6, index=pd.date_range("2023-01-01", "2026-11-25", freq="30D"))
 
+        # Endpoints fundamentals-timeseries : restent ouverts quand le profil est bloqué
+        def get_income_stmt(self, freq="yearly", pretty=False):
+            col = pd.to_datetime(["2026-09-30"])
+            return pd.DataFrame(
+                {col[0]: [22.5e9, 1.75e9, 3.5e9, 8.5]},
+                index=["TotalRevenue", "NetIncomeCommonStockholders", "EBITDA", "DilutedEPS"],
+            )
+
+        def get_balance_sheet(self, freq="yearly", pretty=False):
+            col = pd.to_datetime(["2026-06-30"])
+            return pd.DataFrame(
+                {col[0]: [6.1e9, 4.5e9, 8e9]},
+                index=["TotalDebt", "CashCashEquivalentsAndShortTermInvestments", "StockholdersEquity"],
+            )
+
+        @property
+        def dividends(self):
+            today = pd.Timestamp.today().normalize()
+            return pd.Series([2.0, 1.4], index=[today - pd.Timedelta(days=200), today - pd.Timedelta(days=30)])
+
     return FakeTicker
 
 
@@ -267,7 +287,10 @@ def test_stock_analysis(yahoo):
         assert not at.exception, [e.value for e in at.exception]
         assert "RHM.DE" in at.session_state["peers::HO.PA"]
     else:
-        assert "Pas de données" in text  # rating Value sans aucun multiple : N/A, pas "C Neutral"
+        # Profil bloqué : la valorisation est recalculée (cours x actions / comptes 12 mois glissants)
+        assert "P/E (TTM)" in text
+        pe_row = text.split("P/E (TTM)", 1)[1][:80]
+        assert "N/A" not in pe_row.split("Forward", 1)[0], pe_row
         assert any("seuils absolus" in c.value for c in at.caption)
 
 

@@ -267,6 +267,12 @@ Fonctionnalités actuelles :
 
 ## Ce Qui A Été Fait Récemment
 
+### Valorisation sans profil Yahoo (2026-12-08)
+- constat : sur Streamlit Cloud, Yahoo bloque souvent le profil (`.info`, quoteSummary) ; toute la valorisation passait alors en N/A
+- `_fetch_derived_valuation()` dans `data.py` recalcule, depuis des endpoints qui restent ouverts (cours, nombre d'actions, comptes fundamentals-timeseries, dividendes) : capitalisation, P/E TTM, P/S, P/B, EV, EV/EBITDA, EV/CA, rendement du dividende, devise des comptes
+- comptes 12 mois glissants (sinon dernier exercice), convertis dans la devise de cotation ; cours en pence ramené en livres ; change inconnu = pas de multiple plutôt qu'un multiple faux
+- restent N/A sans profil : Forward P/E, PEG (ils demandent les estimations d'analystes)
+
 ### P/E historique (2026-12-04)
 - Stock Analysis : section "P/E historique" (périodes 1A / 3A / 5A / 10A / Max selon l'historique dispo), médiane, bande ±1 écart-type, plus haut / plus bas, percentile du P/E actuel
 - méthode 1 (sociétés qui publient un BPA trimestriel ou semestriel chez Yahoo, ex : US, Allemagne) : cours / BPA 12 mois glissants, ~10 ans

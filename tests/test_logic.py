@@ -210,3 +210,66 @@ def test_statistiques_pe():
     s = pe_stats(pe)
     assert s["current"] == 15 and s["min"] == 10 and s["max"] == 30 and s["median"] == 17.5
     assert s["percentile"] == 25  # le P/E a été plus bas qu'aujourd'hui 1 jour sur 4
+
+
+def test_valorisation_recalculee_si_profil_bloque_pence_et_comptes_en_dollars(monkeypatch):
+    """Profil Yahoo bloqué : capitalisation et multiples recalculés, cours en pence, comptes en USD."""
+    import data
+    import yfinance
+
+    class T:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        def get_shares_full(self, start=None, end=None):
+            return pd.Series([1.0e9], index=pd.to_datetime(["2026-11-01"]))
+
+        def get_income_stmt(self, freq="yearly", pretty=False):
+            col = pd.to_datetime(["2026-09-30"])
+            return pd.DataFrame({col[0]: [40e9, 10e9, 16e9]}, index=["TotalRevenue", "NetIncomeCommonStockholders", "EBITDA"])
+
+        def get_balance_sheet(self, freq="yearly", pretty=False):
+            col = pd.to_datetime(["2026-09-30"])
+            return pd.DataFrame({col[0]: [5e9, 3e9, 20e9]},
+                                index=["TotalDebt", "CashCashEquivalentsAndShortTermInvestments", "StockholdersEquity"])
+
+        @property
+        def dividends(self):
+            return pd.Series([50.0, 50.0], index=pd.Timestamp.now().normalize() - pd.to_timedelta([300, 100], unit="D"))
+
+    monkeypatch.setattr(yfinance, "Ticker", T)
+    monkeypatch.setattr(data, "_statement_currency", lambda stock, ticker: "USD")
+    monkeypatch.setattr(data, "_fetch_fx_to", lambda target, currencies: {target: 1.0, "USD": 0.8})
+
+    out = data._fetch_derived_valuation("TEST.L", 2500.0, "GBp")  # 2 500 pence = 25 £
+    assert out["marketCap"] == 25e9  # en livres, pas en pence
+    assert abs(out["trailingPE"] - 25e9 / (10e9 * 0.8)) < 1e-9  # résultat converti USD -> GBP
+    assert abs(out["priceToSalesTrailing12Months"] - 25e9 / (40e9 * 0.8)) < 1e-9
+    assert abs(out["enterpriseToEbitda"] - (25e9 + 2e9 * 0.8) / (16e9 * 0.8)) < 1e-9
+    assert abs(out["dividendYield"] - 4.0) < 1e-9  # 100 p versés / 2 500 p
+    assert out["financialCurrency"] == "USD"
+
+
+def test_pas_de_multiples_si_change_inconnu(monkeypatch):
+    import data
+    import yfinance
+
+    class T:
+        def __init__(self, symbol):
+            pass
+
+        def get_shares_full(self, start=None, end=None):
+            return pd.Series([1.0e9], index=pd.to_datetime(["2026-11-01"]))
+
+        def get_income_stmt(self, freq="yearly", pretty=False):
+            return pd.DataFrame({pd.Timestamp("2026-09-30"): [1e9]}, index=["NetIncomeCommonStockholders"])
+
+        def get_balance_sheet(self, freq="yearly", pretty=False):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(yfinance, "Ticker", T)
+    monkeypatch.setattr(data, "_statement_currency", lambda stock, ticker: "BRL")
+    monkeypatch.setattr(data, "_fetch_fx_to", lambda target, currencies: {target: 1.0})
+    out = data._fetch_derived_valuation("TEST2.DE", 10.0, "EUR")
+    assert "trailingPE" not in out  # mieux vaut N/A qu'un P/E faux
+    assert out["marketCap"] == 10e9
