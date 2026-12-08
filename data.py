@@ -519,6 +519,165 @@ def _fetch_statement_fundamentals(ticker: str) -> dict:
     return computed
 
 
+# Devises cotées en centièmes : le cours est en pence (GBp), cents sud-africains (ZAc), agorot (ILA)
+_MINOR_UNITS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+
+
+def _row_value(df, *keys):
+    """Valeur la plus récente d'une ligne d'état financier (noms Yahoo bruts ou lisibles)."""
+    if df is None or getattr(df, "empty", True):
+        return None
+    for key in keys:
+        if key in df.index:
+            vals = pd.to_numeric(df.loc[key], errors="coerce").dropna()
+            if len(vals):
+                return float(vals.iloc[0])
+    return None
+
+
+# Lignes interrogées pour lire la devise des comptes : une banque n'a pas de "TotalRevenue",
+# d'où plusieurs lignes présentes chez presque toutes les sociétés.
+_CURRENCY_PROBE_TYPES = ",".join(
+    f"{scale}{name}"
+    for scale in ("trailing", "annual")
+    for name in ("NetIncome", "TotalRevenue", "DilutedEPS")
+) + ",annualTotalAssets,annualStockholdersEquity"
+
+
+def _statement_currency(stock, ticker: str):
+    """Devise des comptes publiés (champ currencyCode de l'endpoint fundamentals-timeseries)."""
+    end = int(time.time())
+    url = (
+        "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+        f"{ticker}?symbol={ticker}&type={_CURRENCY_PROBE_TYPES}&period1=1483142400&period2={end}"
+    )
+    payload = stock._data.cache_get(url=url).json()
+    for result in (payload.get("timeseries") or {}).get("result") or []:
+        for value in result.values():
+            if isinstance(value, list):
+                for point in value:
+                    if isinstance(point, dict) and point.get("currencyCode"):
+                        return point["currencyCode"]
+    return None
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fetch_derived_valuation(ticker: str, price: float, quote_currency: str) -> dict:
+    """
+    Recalcule capitalisation et multiples quand le profil Yahoo (quoteSummary) est bloqué,
+    à partir d'endpoints qui restent ouverts sur Streamlit Cloud :
+    cours, nombre d'actions, comptes 12 mois glissants, bilan, dividendes.
+    Les comptes sont convertis dans la devise de cotation au change du jour.
+    """
+    stock = yf.Ticker(ticker)
+    out = {}
+
+    quote_ccy = quote_currency or "USD"
+    major_ccy = _MINOR_UNITS.get(quote_ccy, quote_ccy)
+    price_major = price / 100 if quote_ccy in _MINOR_UNITS else price
+
+    # Nombre d'actions (endpoint timeseries), sinon bilan
+    shares = None
+    try:
+        series = stock.get_shares_full(start=pd.Timestamp.now("UTC").date() - pd.Timedelta(548, unit="D"))
+        if series is not None and len(series):
+            if isinstance(series, pd.DataFrame):
+                series = series[series.columns[0]]
+            shares = float(series.dropna().iloc[-1])
+    except Exception:
+        pass
+
+    # Comptes : 12 mois glissants, sinon dernier exercice annuel
+    income = pd.DataFrame()
+    for freq in ("trailing", "yearly"):
+        try:
+            income = stock.get_income_stmt(freq=freq, pretty=False)
+            if income is not None and not income.empty and _row_value(income, "TotalRevenue", "NetIncome") is not None:
+                break
+        except Exception:
+            income = pd.DataFrame()
+
+    balance = pd.DataFrame()
+    for freq in ("quarterly", "yearly"):
+        try:
+            balance = stock.get_balance_sheet(freq=freq, pretty=False)
+            if balance is not None and not balance.empty:
+                break
+        except Exception:
+            balance = pd.DataFrame()
+
+    if shares is None:
+        shares = _row_value(balance, "OrdinarySharesNumber", "ShareIssued")
+
+    try:
+        fin_ccy = _statement_currency(stock, ticker)
+    except Exception:
+        fin_ccy = None
+    fin_ccy = fin_ccy or major_ccy
+    out["financialCurrency"] = fin_ccy
+
+    fx = 1.0
+    if fin_ccy != major_ccy:
+        rates = _fetch_fx_to(major_ccy, (fin_ccy,))
+        fx = rates.get(fin_ccy)
+        if not fx:
+            fx = None  # change inconnu : pas de multiples plutôt que des multiples faux
+
+    revenue = _row_value(income, "TotalRevenue", "OperatingRevenue")
+    net_income = _row_value(income, "NetIncomeCommonStockholders", "NetIncome")
+    ebitda = _row_value(income, "EBITDA", "NormalizedEBITDA")
+    eps = _row_value(income, "DilutedEPS", "BasicEPS")
+    debt = _row_value(balance, "TotalDebt")
+    cash = _row_value(balance, "CashCashEquivalentsAndShortTermInvestments", "CashAndCashEquivalents")
+    equity = _row_value(balance, "CommonStockEquity", "StockholdersEquity")  # hors minoritaires et AT1
+
+    if revenue is not None:
+        out["totalRevenue"] = revenue
+    if ebitda is not None:
+        out["ebitda"] = ebitda
+    if net_income is not None:
+        out["netIncomeToCommon"] = net_income
+    if eps is not None:
+        out["trailingEps"] = eps
+    if not balance.empty:
+        out["mostRecentQuarter"] = int(pd.Timestamp(max(balance.columns)).timestamp())
+
+    mcap = price_major * shares if shares else None
+    if mcap:
+        out["marketCap"] = mcap
+
+    if mcap and fx:
+        if net_income and net_income > 0:
+            out["trailingPE"] = mcap / (net_income * fx)
+        if revenue and revenue > 0:
+            out["priceToSalesTrailing12Months"] = mcap / (revenue * fx)
+        if equity and equity > 0:
+            out["priceToBook"] = mcap / (equity * fx)
+        # VE seulement pour une société industrielle (EBITDA et trésorerie publiés).
+        # Une banque n'a ni l'un ni l'autre : sa "dette" (dépôts, refinancement) rend la VE absurde.
+        if ebitda is not None and cash is not None and debt is not None:
+            ev = mcap + (debt - cash) * fx
+            out["enterpriseValue"] = ev
+            if ebitda and ebitda > 0:
+                out["enterpriseToEbitda"] = ev / (ebitda * fx)
+            if revenue and revenue > 0:
+                out["enterpriseToRevenue"] = ev / (revenue * fx)
+
+    # Rendement du dividende (en %, comme Yahoo) : dividendes versés sur 12 mois / cours
+    try:
+        divs = stock.dividends
+        if divs is not None and len(divs):
+            idx = pd.to_datetime(divs.index)
+            cutoff = pd.Timestamp.now(tz=idx.tz) - pd.Timedelta(days=365)
+            last_year = float(divs[idx >= cutoff].sum())
+            if last_year > 0 and price:
+                out["dividendYield"] = last_year / price * 100
+    except Exception:
+        pass
+
+    return out
+
+
 def get_stock_info(ticker: str) -> dict:
     """
     Assemble les données d'une société à partir de 3 sources, de la plus riche à la plus robuste :
@@ -560,6 +719,17 @@ def get_stock_info(ticker: str) -> dict:
         try:
             for key, value in _fetch_statement_fundamentals(ticker).items():
                 info.setdefault(key, value)
+        except Exception:
+            pass
+
+    # Profil bloqué : capitalisation et multiples recalculés (sinon toute la valorisation reste en N/A).
+    # Les valeurs 12 mois glissants remplacent les chiffres annuels des états financiers.
+    if partial:
+        try:
+            derived = _fetch_derived_valuation(ticker, float(info["currentPrice"]), info.get("currency") or "USD")
+            for key, value in derived.items():
+                if key in ("marketCap", "totalRevenue", "ebitda") or info.get(key) in (None, ""):
+                    info[key] = value
         except Exception:
             pass
 
